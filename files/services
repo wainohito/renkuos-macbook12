@@ -1,0 +1,13 @@
+#service telnet {
+#	launch	telnetd
+#}
+
+#service ftp {
+#	launch	ftpd
+#}
+
+# Remove the # signs to let others log in with ssh.
+#service ssh {
+#	launch	/boot/system/bin/sshd -D
+#	stand_alone
+#}

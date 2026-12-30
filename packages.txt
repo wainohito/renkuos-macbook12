@@ -1,0 +1,4 @@
+# <sha256> <address> of the packages the image gets next to those of the RenkuOS build
+7e2c7dcbf29ca6339bf57a78caee4dc3939c702f2b18ac73e8c306460815f8ca https://github.com/wainohito/shunti-ime-renkuos/releases/download/v0.1.0-3/shunti_ime-0.1.0-3-x86_64.hpkg
+26389adeca583e652aa817b761b9e13841eb285f8d21d8b507909b98c0f61dc0 https://github.com/wainohito/mozc/releases/download/renkuos-3.35.6354-4/qt6_base-6.10.3.2-1-x86_64.hpkg
+7102fea7e2a37baa51ae3e969def2e209fd907c3f22f13bd3a220a1fdc5b3183 https://github.com/wainohito/mozc/releases/download/renkuos-3.35.6354-4/qthaikuplugins-5.15.16.0.3-1-x86_64.hpkg

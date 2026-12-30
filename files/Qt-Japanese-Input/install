@@ -1,0 +1,68 @@
+#!/bin/sh
+# Copyright 2026 RenkuOS contributors.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Gives the Qt 6 and Qt 5 applications that are installed inline input: installs
+# the qt6_base and qthaikuplugins of this folder.
+# Can be run from Tracker.
+
+dir=$(dirname "$0")
+log=/tmp/qt-inline-install.log
+packages=
+
+# On x86_gcc2 hybrids Qt is built for the x86 secondary architecture, and its
+# packages carry its name: qt6_base_x86, qthaikuplugins_x86.
+case "$(getarch 2>/dev/null)" in
+	x86_gcc2)
+		qt=_x86
+		;;
+	*)
+		qt=
+		;;
+esac
+
+qt_package=$(ls "$dir"/qt6_base$qt-*.hpkg 2>/dev/null)
+if [ -n "$qt_package" ]; then
+	installed=$(ls /boot/system/packages/qt6_base$qt-*.hpkg \
+		/boot/home/config/packages/qt6_base$qt-*.hpkg 2>/dev/null)
+	if [ -n "$installed" ]; then
+		# Qt 6 is there: give it inline input.
+		packages="$packages $qt_package"
+	else
+		alert --info "Qt 6 アプリでもインライン変換を使えるようにしますか？
+
+Qt 6 がまだ入っていないので、Qt 6 本体（数十 MB）も一緒にダウンロードされます。Qt 6 アプリを使わない場合は不要です。" \
+			"入れない" "入れる"
+		if [ $? = 1 ]; then
+			packages="$packages $qt_package"
+		fi
+	fi
+fi
+
+# Qt 5 is only given inline input when it is there already.
+qt5_package=$(ls "$dir"/qthaikuplugins$qt-*.hpkg 2>/dev/null)
+if [ -n "$qt5_package" ]; then
+	installed=$(ls /boot/system/packages/qthaikuplugins$qt-*.hpkg \
+		/boot/home/config/packages/qthaikuplugins$qt-*.hpkg 2>/dev/null)
+	if [ -n "$installed" ]; then
+		packages="$packages $qt5_package"
+	fi
+fi
+
+if [ -z "$(echo $packages)" ]; then
+	alert --info "インストールするものはありません。
+
+Qt 6 / Qt 5 対応は、Qt 6 / Qt 5 が入っているときに入れられます。" "OK"
+	exit 0
+fi
+
+if pkgman install -y $packages > "$log" 2>&1; then
+	alert --idea "Qt アプリでの日本語インライン入力を入れました。
+
+開いている Qt アプリは、一度終了して開き直してください。" "OK"
+else
+	alert --stop "インストールできませんでした。
+
+詳しくは $log を見てください。" "OK"
+	exit 1
+fi

@@ -1,0 +1,49 @@
+# The commits behind renkuos-macbook12.diff, oldest first. Base: RenkuOS main 76ed459aa5
+0abef7bda7 DruSatori: bluetooth: add the LE HCI definitions
+b5ff1f34f1 DruSatori: bluetooth: carry LE links in hci, btCoreData and h2generic
+295e2b5941 DruSatori: l2cap: expose the LE fixed channels as sockets
+944d506735 DruSatori: libs: vendor micro-ecc 1.2 for LE Secure Connections
+d22082e189 DruSatori: bluetooth_server: set up LE and pass LE events and raw replies
+6129b9fd3c DruSatori: bluetooth: add bt_le_probe
+a40c417654 DruSatori: bt_le_probe: run next to bluetooth_server, and connect with -c
+f7cda5484e DruSatori: bluetooth_server: LE pairing cryptography
+d634f18edc DruSatori: tests: check the LE pairing cryptography against the specification
+4f6252d22e DruSatori: bluetooth_server: add SMP PDU handling and a log for the LE code
+ce70618588 DruSatori: bluetooth_server: add the SMP initiator for LE pairing
+e323ec51e8 DruSatori: tests: run the SMP initiator against a simulated responder
+508c22e3c7 DruSatori: bluetooth_server: keep LE bonds
+d2000d42cf DruSatori: bluetooth_server: hold the LE fixed channels
+e4f0083893 DruSatori: bluetooth_server: encrypt and reconnect bonded LE devices
+c1ae893b9e DruSatori: bluetooth_server: let programs scan and connect over LE with bonds
+bc3f333bd8 DruSatori: bluetooth_server: pair LE devices
+79610c0a7b DruSatori: bluetooth_server: add an ATT client for LE devices
+67b366439b DruSatori: bluetooth_server: feed HID over GATT into bluetooth_hid
+1480c9e9ff DruSatori: bt_le_probe: pair through bluetooth_server with -p
+eb1fb9f3f4 David Doane: pch_spi: refuse to release chip select within a message
+6cec826cd0 David Doane: pch_spi: leave no interrupts on and no words behind
+09fb4ec13a David Doane: apple_spi: add a driver for the MacBook SPI keyboard and trackpad
+f9dfad788b wainohito: intel_extreme: treat Kaby Lake ULX GT2 as a mobile GPU
+0e48d6a2dc wainohito: device_manager: look for SPI drivers for other serial bus controllers
+82e8884670 wainohito: pch_spi: support Wildcat Point-LP
+ac4b5b8e5c wainohito: intel_extreme: scale to the timing the firmware drives the panel with
+63023753e0 wainohito: hda: play through the speakers of the 12" MacBook
+5e5a8b3164 wainohito: broadcomfmac: add a driver for the BCM4350 Wi-Fi of MacBooks
+afbb95bda0 wainohito: build: add broadcomfmac and its firmware to the x86_64 image
+69a8494cb7 wainohito: apple_spi: let the shared keyboard code handle the fn key
+b379f39492 DruSatori: h4bcm: add the BCM2711 mini UART that carries the Bluetooth controller
+64a0e94f4c DruSatori: h4bcm: add an H4 UART transport for the Raspberry Pi 4's Bluetooth
+4b4e6d8ba3 DruSatori: h4bcm: load the Broadcom patch file when the controller is opened
+bad84634fc wainohito: h4bcm: support the Bluetooth of the 12" MacBooks
+32e7b4f537 wainohito: hda: play through the speakers of the 2015 12" MacBook
+68b7f5684e wainohito: media_server: prefer speakers to a display's audio by default
+c8a70f8b83 wainohito: bluetooth_server: list, name and forget Low Energy devices
+b51d4c76f2 wainohito: Bluetooth: replace the preferences with a single small window
+29e28aa31a wainohito: nvme_disk: support Apple's controllers 106b:2001 and 106b:2003
+c4bfa00f81 wainohito: nvme_disk: keep Apple's controllers read-only unless allowed
+843e45270f wainohito: nvme_disk: do not wait for ever for a controller that is silent
+a224624a24 wainohito: nvme_disk: make the SSD of the 2015 12" MacBook work
+6b9e2840f0 wainohito: boot loader: use the block size of disks with 4096 byte blocks
+35bc131233 wainohito: nvme_disk: do not repeat an event request the controller refuses
+e9df6414f7 wainohito: nvme_disk: tell the controller before the power goes off
+f1f9910b1a wainohito: HaikuDepot: retry the first refresh until it succeeds
+c6fc529f55 wainohito: WebPositive: compose input method text inline in pages

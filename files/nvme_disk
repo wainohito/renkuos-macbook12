@@ -1,0 +1,11 @@
+# Internal SSD of the 12" MacBooks (Apple controllers)
+#
+# RenkuOS only reads this SSD unless you allow it to write. To install
+# RenkuOS on it, or to change anything on it, take away the "#" at the start
+# of the last line, save this file, and restart. BACK UP YOUR DATA FIRST.
+#
+# 12インチMacBookの内蔵SSDは、はじめは読み込みだけができます。
+# インストールなどで書き込むには、下の行の先頭の # を消して保存し、
+# 再起動してください。先に必ずデータのバックアップを取ってください。
+#
+#allow_untested_writes true
