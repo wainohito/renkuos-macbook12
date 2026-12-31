@@ -2,3 +2,19 @@
 7e2c7dcbf29ca6339bf57a78caee4dc3939c702f2b18ac73e8c306460815f8ca https://github.com/wainohito/shunti-ime-renkuos/releases/download/v0.1.0-3/shunti_ime-0.1.0-3-x86_64.hpkg
 26389adeca583e652aa817b761b9e13841eb285f8d21d8b507909b98c0f61dc0 https://github.com/wainohito/mozc/releases/download/renkuos-3.35.6354-4/qt6_base-6.10.3.2-1-x86_64.hpkg
 7102fea7e2a37baa51ae3e969def2e209fd907c3f22f13bd3a220a1fdc5b3183 https://github.com/wainohito/mozc/releases/download/renkuos-3.35.6354-4/qthaikuplugins-5.15.16.0.3-1-x86_64.hpkg
+# Firefox and what it needs, from HaikuPorts
+f16b1d6a0fa1e92d47775295412f8147f414daba03d53241b9924ead1a37adc7 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/cairo-1.18.6-1-x86_64.hpkg
+8398960b374584a75803abacddce03b042a9dead8edc17f1aeec5b8a1ec91cf6 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/firefox-162.0.1-1-x86_64.hpkg
+94264ecb38af2403a4ad5db31f84ae98ee92e669cc564bfbe6fd49f4204b2e8f https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/gcc_syslibs-15.3.0_2026_10_11-2-x86_64.hpkg
+9803633940e88023a0326efd661acedf46b393ecdb7c1335b44984273737d68a https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/glib2-2.90.1-9-x86_64.hpkg
+e9774b4f78f52681f44467767e57747359067f363e7e6a5b4ef80b28b8657d85 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/libevent-2.1.13-1-x86_64.hpkg
+9f3788e433701498e4409f2d7e2f8aec38d608af05b8391a79947145ab576685 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/libffi-3.4.6-1-x86_64.hpkg
+d10954a9df23e1f1ef1e613feaeade32d8ffe3c9af6ff8e5ac9bd64902125dfa https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/libpng16-1.6.59-1-x86_64.hpkg
+7033a6b7bb9cedf13bbd3de7afbeb4300fce0b9ae2dc6cc53a9ad45e4952d5f1 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/libvpx-1.13.1-1-x86_64.hpkg
+45f0297167b7c45b405aa6e6f6123c400e5d6d9e45247df3643a14aa5d90c88d https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/media_helpers-0.1-1-x86_64.hpkg
+7339aa0e08e85f70704912df3ffdfb83a48ca2df2a91403241c59279cd0422d0 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/noto_emoji-20230311-2-any.hpkg
+c1885cb910f405bf6eb39fcdc6239ff608941aad81c1f73aa7fb7593c6604659 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/noto_emoji_color-2.042-1-any.hpkg
+d496d3f85423a03c497973a10d983dd13165723617feda729bb9195a74a7cf6a https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/nspr-4.39-1-x86_64.hpkg
+6e4e0d35ff306b00fc50ac69b1eb447563deca3787b7b3d2eb98dcc65bd6f46c https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/nss-3.134-1-x86_64.hpkg
+8f5592416c0b79c2ba65873c0428fb8a920bf26521d17e07a646c83221460db6 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/pixman-0.46.4-1-x86_64.hpkg
+15f1031806de5bdc5ef2bfe19d0dc4689dee275b247c9838e5d255aac0832a34 https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages/sqlite-3.54.1.0-1-x86_64.hpkg

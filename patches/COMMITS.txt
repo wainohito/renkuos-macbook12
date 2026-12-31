@@ -47,3 +47,10 @@ a224624a24 wainohito: nvme_disk: make the SSD of the 2015 12" MacBook work
 e9df6414f7 wainohito: nvme_disk: tell the controller before the power goes off
 f1f9910b1a wainohito: HaikuDepot: retry the first refresh until it succeeds
 c6fc529f55 wainohito: WebPositive: compose input method text inline in pages
+3d0030a8ef wainohito: Revert "nvme_disk: tell the controller before the power goes off"
+bffe30295f Lionel Touati: kernel: add spinlock-safe shutdown hooks for driver DMA quiesce
+3069a75d60 wainohito: test: nvme driver of #2560 and #2559 together
+3b0f1b494d wainohito: test: hda: headphones of the 2017 12" MacBook
+1b12ac0dde wainohito: test: hda: use one converter at a time on the 2017 12" MacBook, too
+f2ef4b15c2 wainohito: Take over the reviewed versions of the pull requests #2553 to #2560
+f6b5f0cd03 wainohito: input_server: add the input method icon once the Deskbar runs

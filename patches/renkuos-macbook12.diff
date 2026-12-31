@@ -16163,14 +16163,14 @@ index 6b6d41ec5d..c4f7d37399 100644
  
  
 diff --git a/headers/private/graphics/intel_extreme/intel_extreme.h b/headers/private/graphics/intel_extreme/intel_extreme.h
-index 8889346aa6..4d9976eba8 100644
+index 8889346aa6..a743d0ce04 100644
 --- a/headers/private/graphics/intel_extreme/intel_extreme.h
 +++ b/headers/private/graphics/intel_extreme/intel_extreme.h
 @@ -1147,6 +1147,11 @@ struct intel_brightness_legacy {
  #define PIPE_DDI_FUNC_CTL_B				(0x1400 | REGS_NORTH_PIPE_AND_PORT)
  #define PIPE_DDI_FUNC_CTL_C				(0x2400 | REGS_NORTH_PIPE_AND_PORT)
  #define PIPE_DDI_FUNC_CTL_EDP			(0xF400 | REGS_NORTH_PIPE_AND_PORT)
-+// timing of the eDP transcoder (Haswell to Gen11), laid out like that of pipe A
++// timing of the eDP transcoder, laid out like that of pipe A
 +#define INTEL_TRANSCODER_EDP_HTOTAL		(0xF000 | REGS_NORTH_PIPE_AND_PORT)
 +#define INTEL_TRANSCODER_EDP_HSYNC		(0xF008 | REGS_NORTH_PIPE_AND_PORT)
 +#define INTEL_TRANSCODER_EDP_VTOTAL		(0xF00C | REGS_NORTH_PIPE_AND_PORT)
@@ -16190,28 +16190,25 @@ index 005d58bd18..491686f48c 100644
  		virtual ino_t Inode() const;
  
  		void Stat(struct stat& stat);
-diff --git a/headers/private/kernel/kdevice_manager.h b/headers/private/kernel/kdevice_manager.h
-index b55a543f5c..902b35a210 100644
---- a/headers/private/kernel/kdevice_manager.h
-+++ b/headers/private/kernel/kdevice_manager.h
-@@ -78,6 +78,17 @@ status_t device_manager_register_sleep_platform(const char* name,
- 	status_t (*resume)(void* cookie), void* cookie);
- void device_manager_unregister_sleep_device(void* cookie);
- 
-+/*!	A driver whose device must be told before the power goes off or the system
-+	restarts, such as a disk with a volatile write cache, registers a hook for
-+	that, with a unique cookie that identifies it. The hooks are called once
-+	the file systems have been synced, the last one registered first. Other
-+	threads may still run; those that need the device then have to wait.
-+	name must stay valid until device_manager_unregister_shutdown_hook(). */
-+status_t device_manager_register_shutdown_hook(const char* name,
-+	void (*hook)(void* cookie), void* cookie);
-+void device_manager_unregister_shutdown_hook(void* cookie);
-+void device_manager_shutdown(void);
-+
- #ifdef __cplusplus
- }
+diff --git a/headers/private/kernel/kernel.h b/headers/private/kernel/kernel.h
+index 65f8b49566..ca38ccbdd7 100644
+--- a/headers/private/kernel/kernel.h
++++ b/headers/private/kernel/kernel.h
+@@ -100,6 +100,14 @@ extern bool gKernelShutdown;
+ extern "C" {
  #endif
+ 
++typedef void (*kernel_shutdown_hook)(bool reboot, void* cookie);
++typedef void (*kernel_shutdown_abort_hook)(bool reboot, void* cookie);
++
++status_t register_kernel_shutdown_hook(kernel_shutdown_hook hook,
++	kernel_shutdown_abort_hook abortHook, void* cookie);
++/* Must not be called from a shutdown hook or with interrupts disabled. */
++status_t unregister_kernel_shutdown_hook(kernel_shutdown_hook hook,
++	void* cookie);
+ status_t system_shutdown(bool reboot);
+ status_t _user_shutdown(bool reboot);
+ 
 diff --git a/headers/private/spi/spi.h b/headers/private/spi/spi.h
 index b36c6a1153..fd3056e6d0 100644
 --- a/headers/private/spi/spi.h
@@ -16236,7 +16233,7 @@ index b36c6a1153..fd3056e6d0 100644
  	status_t (*set_config)(spi_device cookie, const spi_device_config* config);
  
 diff --git a/src/add-ons/accelerants/intel_extreme/Ports.cpp b/src/add-ons/accelerants/intel_extreme/Ports.cpp
-index 50d2e68cd0..71ff07ae1b 100644
+index 50d2e68cd0..cace83dbca 100644
 --- a/src/add-ons/accelerants/intel_extreme/Ports.cpp
 +++ b/src/add-ons/accelerants/intel_extreme/Ports.cpp
 @@ -3177,6 +3177,50 @@ DigitalDisplayInterface::_SetPortLinkGen8(const display_timing& timing, uint32 p
@@ -16290,11 +16287,13 @@ index 50d2e68cd0..71ff07ae1b 100644
  bool
  DigitalDisplayInterface::ScaledTiming(const display_mode& mode,
  	display_timing& hardware, bool quiet)
-@@ -3233,6 +3277,12 @@ DigitalDisplayInterface::ScaledTiming(const display_mode& mode,
+@@ -3233,6 +3277,14 @@ DigitalDisplayInterface::ScaledTiming(const display_mode& mode,
  		}
  	}
  
-+	use_live_edp_timing(panel);
++	// The eDP transcoder only ever feeds port A.
++	if (PortIndex() == INTEL_PORT_A)
++		use_live_edp_timing(panel);
 +	if (!quiet) {
 +		TRACE("%s: the internal panel is driven at %dx%d\n", __func__,
 +			panel.h_display, panel.v_display);
@@ -16937,20 +16936,30 @@ index 8b00dfd08d..77abad98f9 100644
  	hda_cs8409.cpp
  ;
 diff --git a/src/add-ons/kernel/drivers/audio/hda/driver.h b/src/add-ons/kernel/drivers/audio/hda/driver.h
-index 10164da3b8..bf7be1d50e 100644
+index 10164da3b8..146eeba4d4 100644
 --- a/src/add-ons/kernel/drivers/audio/hda/driver.h
 +++ b/src/add-ons/kernel/drivers/audio/hda/driver.h
-@@ -82,6 +82,8 @@ struct hda_controller {
- 	uint32*			stream_positions;
+@@ -83,6 +83,9 @@ struct hda_controller {
  
  	bool			pio_commands;
-+	// The firmware's link and codec setup cannot be redone: never reset the link
-+	bool			keep_link;
  		// verbs go through the immediate command registers, not the CORB
++	bool			keep_link;
++		// the firmware's link and codec setup cannot be redone: never reset
++		// the link
  	mutex			pio_lock;
  		// serializes immediate commands; initialized in init_driver()
+ 
+@@ -394,6 +397,8 @@ hda_stream* hda_stream_new(hda_audio_group* audioGroup, int type);
+ void hda_stream_delete(hda_stream* stream);
+ status_t hda_stream_setup_buffers(hda_audio_group* audioGroup,
+ 	hda_stream* stream, const char* desc);
++// Copies channels 0 and 1 of the playback buffers to channels 2 and 3.
++void hda_copy_to_second_pair(hda_stream* stream);
+ status_t hda_stream_start(hda_controller* controller, hda_stream* stream);
+ status_t hda_stream_stop(hda_controller* controller, hda_stream* stream);
+ 
 diff --git a/src/add-ons/kernel/drivers/audio/hda/hda_codec.cpp b/src/add-ons/kernel/drivers/audio/hda/hda_codec.cpp
-index b3e0ffc173..4362cafb1c 100644
+index b3e0ffc173..38b3f2c9dd 100644
 --- a/src/add-ons/kernel/drivers/audio/hda/hda_codec.cpp
 +++ b/src/add-ons/kernel/drivers/audio/hda/hda_codec.cpp
 @@ -11,6 +11,7 @@
@@ -17010,7 +17019,18 @@ index b3e0ffc173..4362cafb1c 100644
  
  	for (uint32 i = 0; i < audioGroup->widget_count; i++) {
  		hda_widget& widget = audioGroup->widgets[i];
-@@ -1588,13 +1599,17 @@ hda_audio_group_get_widgets(hda_audio_group* audioGroup, hda_stream* stream)
+@@ -1415,6 +1426,10 @@ hda_audio_group_check_sense(hda_audio_group* audioGroup, bool disable)
+ 			VID_SET_PIN_WIDGET_CONTROL, disable ? 0 : ctrl);
+ 		hda_send_verbs(audioGroup->codec, &verb, NULL, 1);
+ 	}
++
++	// The pins are set; the playback stream has to follow them.
++	if (hda_cs4208_has_digital_speakers(audioGroup->codec))
++		hda_cs4208_check_headphones(audioGroup);
+ }
+ 
+ 
+@@ -1588,13 +1603,17 @@ hda_audio_group_get_widgets(hda_audio_group* audioGroup, hda_stream* stream)
  		hda_widget& widget = audioGroup->widgets[i];
  
  		if (stream->type == STREAM_PLAYBACK
@@ -17032,7 +17052,7 @@ index b3e0ffc173..4362cafb1c 100644
  			continue;
  		}
  
-@@ -1678,7 +1693,8 @@ hda_audio_group_get_widgets(hda_audio_group* audioGroup, hda_stream* stream)
+@@ -1678,7 +1697,8 @@ hda_audio_group_get_widgets(hda_audio_group* audioGroup, hda_stream* stream)
  		}
  
  		if (widget.type != type || (widget.flags & flags) == 0
@@ -17042,7 +17062,7 @@ index b3e0ffc173..4362cafb1c 100644
  			continue;
  
  		if (count == 0) {
-@@ -1702,6 +1718,14 @@ hda_audio_group_get_widgets(hda_audio_group* audioGroup, hda_stream* stream)
+@@ -1702,6 +1722,14 @@ hda_audio_group_get_widgets(hda_audio_group* audioGroup, hda_stream* stream)
  		stream->sample_rate &= B_SR_44100;
  	}
  
@@ -17057,7 +17077,7 @@ index b3e0ffc173..4362cafb1c 100644
  	stream->num_io_widgets = count;
  	return B_OK;
  }
-@@ -1837,6 +1861,8 @@ hda_codec_new(hda_controller* controller, uint32 codecAddress,
+@@ -1837,6 +1865,8 @@ hda_codec_new(hda_controller* controller, uint32 codecAddress,
  				hda_codec_get_quirks(codec);
  			}
  
@@ -17067,7 +17087,7 @@ index b3e0ffc173..4362cafb1c 100644
  				allowDigital);
  			if (status == B_NOT_SUPPORTED) {
 diff --git a/src/add-ons/kernel/drivers/audio/hda/hda_controller.cpp b/src/add-ons/kernel/drivers/audio/hda/hda_controller.cpp
-index 734721ea65..7692276649 100644
+index 734721ea65..995949c9fa 100644
 --- a/src/add-ons/kernel/drivers/audio/hda/hda_controller.cpp
 +++ b/src/add-ons/kernel/drivers/audio/hda/hda_controller.cpp
 @@ -12,11 +12,13 @@
@@ -17129,11 +17149,12 @@ index 734721ea65..7692276649 100644
  	}
  
  	// Set reset bit - it must be asserted for at least 100us
-@@ -1179,6 +1205,11 @@ hda_stream_setup_buffers(hda_audio_group* audioGroup, hda_stream* stream,
+@@ -1179,6 +1205,12 @@ hda_stream_setup_buffers(hda_audio_group* audioGroup, hda_stream* stream,
  	hda_codec* codec = audioGroup->codec;
  	uint32 channelNum = 0;
  	for (uint32 i = 0; i < stream->num_io_widgets; i++) {
-+		if (hda_cs4208_is_macbook8(codec)) {
++		if (hda_cs4208_has_digital_speakers(codec)
++			&& stream->type == STREAM_PLAYBACK) {
 +			// hda_cs4208_playback_start() sets up the converter in use
 +			break;
 +		}
@@ -17141,7 +17162,7 @@ index 734721ea65..7692276649 100644
  		corb_t verb[2];
  		verb[0] = MAKE_VERB(codec->addr, stream->io_widgets[i],
  			VID_SET_CONVERTER_FORMAT, format);
-@@ -1312,6 +1343,11 @@ hda_hw_init(hda_controller* controller)
+@@ -1312,6 +1344,11 @@ hda_hw_init(hda_controller* controller)
  	status_t status;
  	const pci_info& pciInfo = controller->pci_info;
  	uint32 quirks = get_controller_quirks(pciInfo);
@@ -17153,7 +17174,7 @@ index 734721ea65..7692276649 100644
  
  	// enable power
  	gPci->set_powerstate(pciInfo.bus, pciInfo.device, pciInfo.function,
-@@ -1513,6 +1549,11 @@ hda_hw_init(hda_controller* controller)
+@@ -1513,6 +1550,11 @@ hda_hw_init(hda_controller* controller)
  	snooze(1000);
  
  	stateStatus = controller->Read16(HDAC_STATE_STATUS);
@@ -17165,7 +17186,7 @@ index 734721ea65..7692276649 100644
  	if (!stateStatus) {
  		dprintf("hda: bad codec status\n");
  		status = ENODEV;
-@@ -1618,6 +1659,11 @@ hda_hw_stop(hda_controller* controller)
+@@ -1618,6 +1660,11 @@ hda_hw_stop(hda_controller* controller)
  		hda_audio_group* audioGroup = controller->active_codec->audio_groups[index];
  		// A client may close the device without stopping first.
  		hda_cs8409_playback_stop(audioGroup);
@@ -17179,10 +17200,10 @@ index 734721ea65..7692276649 100644
  		hda_send_verbs(audioGroup->codec, &verb, NULL, 1);
 diff --git a/src/add-ons/kernel/drivers/audio/hda/hda_cs4208.cpp b/src/add-ons/kernel/drivers/audio/hda/hda_cs4208.cpp
 new file mode 100644
-index 0000000000..f86f5d9bcd
+index 0000000000..411bf1ff21
 --- /dev/null
 +++ b/src/add-ons/kernel/drivers/audio/hda/hda_cs4208.cpp
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,391 @@
 +/*
 + * Copyright 2026, RenkuOS Contributors.
 + * Distributed under the terms of the MIT License.
@@ -17233,6 +17254,7 @@ index 0000000000..f86f5d9bcd
 +#define CS4208_VID_TDM_CHANNELS			0x7f000
 +
 +#define CS4208_SPEAKER_CHANNELS			4
++#define CS4208_HEADPHONE_CHANNELS		2
 +#define CS4208_DIGITAL_CONTROL1			0x11	// enabled, non-copyright
 +#define CS4208_DIGITAL_CONTROL2			0x01	// category
 +
@@ -17247,12 +17269,6 @@ index 0000000000..f86f5d9bcd
 +#define MB8_TDM_ENABLE					1
 +#define MB8_COEF_CLOCK_STATUS			0x1f
 +#define MB8_CLOCK_FAULT					0x400
-+
-+// 44.1 kHz, 16 bit, 4 channels
-+#define MB8_FORMAT_SPEAKERS				0x4013
-+// The analog converter plays nothing of a stream with 4 channels. As every
-+// frame holds the same stereo sample twice, it reads as 88.2 kHz stereo, too.
-+#define MB8_FORMAT_HEADPHONES			0x4811
 +
 +
 +// The vendor coefficients as the firmware leaves them, clock running
@@ -17303,6 +17319,27 @@ index 0000000000..f86f5d9bcd
 +}
 +
 +
++/*!	Returns the format for the converter \a node to read a playback stream of
++	the format \a streamFormat with.
++
++	The analog converter plays nothing of a stream with 4 channels. As every
++	frame holds the same stereo sample twice, it can read the stream as stereo
++	with twice the rate. The data on the link is the same in both cases, so the
++	stream itself keeps its format.
++*/
++static uint16
++converter_format(uint32 node, uint16 streamFormat)
++{
++	if (node != CS4208_NODE_HEADPHONES
++		|| (streamFormat & 0xf) != CS4208_SPEAKER_CHANNELS - 1) {
++		return streamFormat;
++	}
++
++	return (streamFormat & ~0xf) | (1 << FORMAT_MULTIPLY_RATE_SHIFT)
++		| (CS4208_HEADPHONE_CHANNELS - 1);
++}
++
++
 +static uint32
 +get_verb(hda_codec* codec, uint32 nodeID, uint32 verbID)
 +{
@@ -17342,9 +17379,28 @@ index 0000000000..f86f5d9bcd
 +}
 +
 +
-+/*!	Connects the playback stream to the speakers or the headphones of a
-+	MacBook8,1. It must never be on both converters: the speakers would be
-+	silent. Called with sLock held.
++static void
++enable_macbook10_speakers(hda_audio_group* audioGroup)
++{
++	hda_codec* codec = audioGroup->codec;
++
++	send_verb(codec, audioGroup->widget.node_id, VID_SET_POWER_STATE, 0);
++	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_POWER_STATE, 0);
++	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_CONVERTER_CHANNEL_COUNT,
++		CS4208_SPEAKER_CHANNELS - 1);
++	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_DIGITAL_CONVERTER_CONTROL2,
++		CS4208_DIGITAL_CONTROL2);
++	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_DIGITAL_CONVERTER_CONTROL1,
++		CS4208_DIGITAL_CONTROL1);
++	send_verb(codec, CS4208_NODE_VENDOR, VID_SET_PROCESSING_STATE, 1);
++	send_verb(codec, CS4208_NODE_SPEAKERS, CS4208_VID_TDM_CHANNELS,
++		CS4208_SPEAKER_CHANNELS - 1);
++}
++
++
++/*!	Connects the playback stream to the speakers or the headphones. It must
++	never be on both converters: the speakers would be silent. Called with
++	sLock held.
 +*/
 +static void
 +connect_playback(hda_audio_group* audioGroup)
@@ -17356,9 +17412,21 @@ index 0000000000..f86f5d9bcd
 +	uint32 node = sHeadphones ? CS4208_NODE_HEADPHONES : CS4208_NODE_SPEAKERS;
 +	uint32 otherNode
 +		= sHeadphones ? CS4208_NODE_SPEAKERS : CS4208_NODE_HEADPHONES;
-+	uint16 format = sHeadphones ? MB8_FORMAT_HEADPHONES : MB8_FORMAT_SPEAKERS;
++	uint16 format = converter_format(node,
++		stream->Read16(HDAC_STREAM_FORMAT));
 +
 +	send_verb(codec, otherNode, VID_SET_CONVERTER_STREAM_CHANNEL, 0);
++
++	if (!hda_cs4208_is_macbook8(codec)) {
++		send_verb(codec, node, VID_SET_CONVERTER_FORMAT, format);
++		send_verb(codec, node, VID_SET_CONVERTER_STREAM_CHANNEL,
++			stream->id << 4);
++		if (!sHeadphones)
++			enable_macbook10_speakers(audioGroup);
++		set_amplifiers(audioGroup, !sHeadphones);
++		return;
++	}
++
 +	send_verb(codec, groupNode, VID_SET_GPIO_DATA,
 +		sHeadphones ? 0 : CS4208_GPIO_SPEAKERS_ON);
 +
@@ -17372,7 +17440,6 @@ index 0000000000..f86f5d9bcd
 +		}
 +	}
 +
-+	stream->Write16(HDAC_STREAM_FORMAT, format);
 +	send_verb(codec, node, VID_SET_CONVERTER_STREAM_CHANNEL, stream->id << 4);
 +	if (get_verb(codec, node, VID_GET_CONVERTER_FORMAT) != format)
 +		send_verb(codec, node, VID_SET_CONVERTER_FORMAT, format);
@@ -17474,8 +17541,8 @@ index 0000000000..f86f5d9bcd
 +}
 +
 +
-+/*!	Reads the headphone jack of a MacBook8,1, and moves a running playback
-+	stream to the output to use.
++/*!	Reads the headphone jack, and moves a running playback stream to the output
++	to use.
 +*/
 +void
 +hda_cs4208_check_headphones(hda_audio_group* audioGroup)
@@ -17495,8 +17562,8 @@ index 0000000000..f86f5d9bcd
 +}
 +
 +
-+/*!	Called once the converters have their format and stream. Whether the
-+	speaker pin is enabled is up to the headphone detection.
++/*!	Called before the playback stream starts. The converter in use gets its
++	format and stream here, not in hda_stream_setup_buffers().
 +*/
 +void
 +hda_cs4208_playback_start(hda_audio_group* audioGroup)
@@ -17505,27 +17572,11 @@ index 0000000000..f86f5d9bcd
 +	if (!hda_cs4208_has_digital_speakers(codec))
 +		return;
 +
-+	if (hda_cs4208_is_macbook8(codec)) {
-+		MutexLocker locker(sLock);
-+		connect_playback(audioGroup);
-+		sPlaying = true;
++	MutexLocker locker(sLock);
++	connect_playback(audioGroup);
++	sPlaying = true;
++	if (hda_cs4208_is_macbook8(codec))
 +		report_clock(codec, "playing");
-+		return;
-+	}
-+
-+	send_verb(codec, audioGroup->widget.node_id, VID_SET_POWER_STATE, 0);
-+	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_POWER_STATE, 0);
-+	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_CONVERTER_CHANNEL_COUNT,
-+		CS4208_SPEAKER_CHANNELS - 1);
-+	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_DIGITAL_CONVERTER_CONTROL2,
-+		CS4208_DIGITAL_CONTROL2);
-+	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_DIGITAL_CONVERTER_CONTROL1,
-+		CS4208_DIGITAL_CONTROL1);
-+	send_verb(codec, CS4208_NODE_VENDOR, VID_SET_PROCESSING_STATE, 1);
-+	send_verb(codec, CS4208_NODE_SPEAKERS, CS4208_VID_TDM_CHANNELS,
-+		CS4208_SPEAKER_CHANNELS - 1);
-+
-+	set_amplifiers(audioGroup, true);
 +}
 +
 +
@@ -17533,17 +17584,15 @@ index 0000000000..f86f5d9bcd
 +hda_cs4208_playback_stop(hda_audio_group* audioGroup)
 +{
 +	hda_codec* codec = audioGroup->codec;
-+	if (hda_cs4208_is_macbook8(codec)) {
-+		MutexLocker locker(sLock);
-+		sPlaying = false;
-+		send_verb(codec, CS4208_NODE_SPEAKERS,
-+			VID_SET_CONVERTER_STREAM_CHANNEL, 0);
-+		send_verb(codec, CS4208_NODE_HEADPHONES,
-+			VID_SET_CONVERTER_STREAM_CHANNEL, 0);
++	if (!hda_cs4208_has_digital_speakers(codec))
 +		return;
-+	}
 +
-+	if (hda_cs4208_has_digital_speakers(codec))
++	MutexLocker locker(sLock);
++	sPlaying = false;
++	send_verb(codec, CS4208_NODE_SPEAKERS, VID_SET_CONVERTER_STREAM_CHANNEL, 0);
++	send_verb(codec, CS4208_NODE_HEADPHONES, VID_SET_CONVERTER_STREAM_CHANNEL,
++		0);
++	if (!hda_cs4208_is_macbook8(codec))
 +		set_amplifiers(audioGroup, false);
 +}
 diff --git a/src/add-ons/kernel/drivers/audio/hda/hda_cs4208.h b/src/add-ons/kernel/drivers/audio/hda/hda_cs4208.h
@@ -17637,22 +17686,8 @@ index bdb4553ca9..d67de17372 100644
  
  	// Follow the jack, once two checks in a row agree.
  	if (sHeadphoneCodec && ++sJackExchanges >= kJackCheckEveryExchanges) {
-diff --git a/src/add-ons/kernel/drivers/audio/hda/hda_cs8409.h b/src/add-ons/kernel/drivers/audio/hda/hda_cs8409.h
-index fbb41fca9e..c3ed5908d5 100644
---- a/src/add-ons/kernel/drivers/audio/hda/hda_cs8409.h
-+++ b/src/add-ons/kernel/drivers/audio/hda/hda_cs8409.h
-@@ -27,6 +27,9 @@ uint32		hda_cs8409_playback_channels(hda_codec* codec);
- bool		hda_cs8409_format_supported(hda_codec* codec, uint32 format,
- 				uint32 rate);
- 
-+// Copies channels 0 and 1 of the playback buffers to channels 2 and 3.
-+void		hda_copy_to_second_pair(hda_stream* stream);
-+
- void		hda_cs8409_playback_start(hda_audio_group* audioGroup);
- // Called with every buffer exchange while playing.
- void		hda_cs8409_playback_running(hda_audio_group* audioGroup);
 diff --git a/src/add-ons/kernel/drivers/audio/hda/hda_multi_audio.cpp b/src/add-ons/kernel/drivers/audio/hda/hda_multi_audio.cpp
-index 163e97113e..e6c89aeb22 100644
+index 163e97113e..714a274db6 100644
 --- a/src/add-ons/kernel/drivers/audio/hda/hda_multi_audio.cpp
 +++ b/src/add-ons/kernel/drivers/audio/hda/hda_multi_audio.cpp
 @@ -11,6 +11,7 @@
@@ -17663,7 +17698,15 @@ index 163e97113e..e6c89aeb22 100644
  #include "hda_cs8409.h"
  
  #include <kernel.h>
-@@ -1333,6 +1334,8 @@ get_buffers(hda_audio_group* audioGroup, multi_buffer_list* data)
+@@ -139,6 +140,7 @@ get_description(hda_audio_group* audioGroup, multi_description* data)
+ 	data->interface_version = B_CURRENT_INTERFACE_VERSION;
+ 	data->interface_minimum = B_CURRENT_INTERFACE_VERSION;
+ 
++	// The media_server's DefaultManager recognizes the digital one by its name.
+ 	strcpy(data->friendly_name, audioGroup->digital
+ 		? "HD Audio (digital)" : "HD Audio");
+ 	strcpy(data->vendor_info, "Haiku");
+@@ -1333,6 +1335,8 @@ get_buffers(hda_audio_group* audioGroup, multi_buffer_list* data)
  	// be more than what the user side fills.
  	uint32 playbackChannels = data->return_playback_channels;
  	uint32 codecChannels = hda_cs8409_playback_channels(audioGroup->codec);
@@ -17672,7 +17715,7 @@ index 163e97113e..e6c89aeb22 100644
  	if (codecChannels != 0) {
  		if (audioGroup->playback_stream != NULL
  			&& playbackChannels > codecChannels) {
-@@ -1430,10 +1433,13 @@ buffer_exchange(hda_audio_group* audioGroup, multi_buffer_info* data)
+@@ -1430,10 +1434,13 @@ buffer_exchange(hda_audio_group* audioGroup, multi_buffer_info* data)
  
  	if (!audioGroup->playback_stream->running) {
  		hda_cs8409_playback_start(audioGroup);
@@ -17686,7 +17729,7 @@ index 163e97113e..e6c89aeb22 100644
  	if (audioGroup->record_stream && !audioGroup->record_stream->running) {
  		hda_stream_start(audioGroup->codec->controller,
  			audioGroup->record_stream);
-@@ -1504,6 +1510,7 @@ buffer_force_stop(hda_audio_group* audioGroup)
+@@ -1504,6 +1511,7 @@ buffer_force_stop(hda_audio_group* audioGroup)
  		hda_stream_stop(audioGroup->codec->controller,
  			audioGroup->playback_stream);
  		hda_cs8409_playback_stop(audioGroup);
@@ -20312,10 +20355,10 @@ index 394d90e873..93b6562135 100644
  
  #endif /* __NVME_ARCH_H__ */
 diff --git a/src/add-ons/kernel/drivers/disk/nvme/libnvme/nvme.h b/src/add-ons/kernel/drivers/disk/nvme/libnvme/nvme.h
-index 098e3cc220..5d67891c6d 100644
+index 098e3cc220..4149ed15db 100644
 --- a/src/add-ons/kernel/drivers/disk/nvme/libnvme/nvme.h
 +++ b/src/add-ons/kernel/drivers/disk/nvme/libnvme/nvme.h
-@@ -622,6 +622,16 @@ extern int nvme_ctrlr_reset_hung(struct nvme_ctrlr *ctrlr);
+@@ -622,6 +622,17 @@ extern int nvme_ctrlr_reset_hung(struct nvme_ctrlr *ctrlr);
   */
  extern void nvme_ctrlr_flush_posted_writes(struct nvme_ctrlr *ctrlr);
  
@@ -20325,7 +20368,8 @@ index 098e3cc220..5d67891c6d 100644
 + * @param ctrlr	Controller handle
 + *
 + * The controller writes what it holds in volatile memory to the medium. No
-+ * command may be outstanding, and none may be submitted afterwards.
++ * command may be outstanding, and none may be submitted afterwards, unless the
++ * controller was reset with nvme_ctrlr_reset_hung().
 + */
 +extern void nvme_ctrlr_prepare_power_off(struct nvme_ctrlr *ctrlr);
 +
@@ -20513,20 +20557,18 @@ index 577a8fdf2a..017e6393cd 100644
  	if (!qpair->reqs) {
  		nvme_err("QPair %d: allocate %u requests failed\n",
 diff --git a/src/add-ons/kernel/drivers/disk/nvme/nvme_disk.cpp b/src/add-ons/kernel/drivers/disk/nvme/nvme_disk.cpp
-index 9a4a30dfae..f25a018c71 100644
+index 9a4a30dfae..dd36a88501 100644
 --- a/src/add-ons/kernel/drivers/disk/nvme/nvme_disk.cpp
 +++ b/src/add-ons/kernel/drivers/disk/nvme/nvme_disk.cpp
-@@ -12,7 +12,9 @@
+@@ -12,6 +12,7 @@
  
  #include <algorithm>
  #include <condition_variable.h>
 +#include <driver_settings.h>
  #include <AutoDeleter.h>
-+#include <kdevice_manager.h>
  #include <kernel.h>
  #include <smp.h>
- #include <thread.h>
-@@ -45,6 +47,10 @@ extern "C" {
+@@ -45,6 +46,10 @@ extern "C" {
  // the controller is reset (Linux uses the same default I/O timeout).
  #define NVME_COMMAND_TIMEOUT	(30 * 1000 * 1000)
  
@@ -20537,7 +20579,7 @@ index 9a4a30dfae..f25a018c71 100644
  
  static const uint8 kDriveIcon[] = {
  	0x6e, 0x63, 0x69, 0x66, 0x08, 0x03, 0x01, 0x00, 0x00, 0x02, 0x00, 0x16,
-@@ -119,6 +125,8 @@ typedef struct {
+@@ -119,6 +124,8 @@ typedef struct {
  	uint32					block_size;
  	uint32					max_io_blocks;
  	status_t				media_status;
@@ -20546,12 +20588,13 @@ index 9a4a30dfae..f25a018c71 100644
  
  	DMAResource				dma_resource;
  	sem_id					dma_buffers_sem;
-@@ -128,6 +136,10 @@ typedef struct {
+@@ -128,6 +135,11 @@ typedef struct {
  
  	rw_lock					rounded_write_lock;
  
 +	// held for reading while a command is outstanding, and for writing from
-+	// when the controller was told that the power goes off
++	// when the controller was told that the power goes off, until it did or
++	// turned out not to
 +	rw_lock					power_off_lock;
 +
  	ConditionVariable		interrupt;
@@ -20566,11 +20609,12 @@ index 9a4a30dfae..f25a018c71 100644
  	geometry->write_once = false;
  
  	TRACE("get_geometry(): %" B_PRId32 ", %" B_PRId32 ", %" B_PRId32 ", %" B_PRId32 ", %d, %d, %d, %d\n",
-@@ -192,6 +204,30 @@ nvme_disk_set_capacity(nvme_disk_driver_info* info, uint64 capacity,
+@@ -192,6 +204,31 @@ nvme_disk_set_capacity(nvme_disk_driver_info* info, uint64 capacity,
  
  
  static int32 nvme_interrupt_handler(void* _info);
-+static void nvme_disk_power_off(void* _info);
++static void nvme_disk_power_off(bool reboot, void* _info);
++static void nvme_disk_power_off_failed(bool reboot, void* _info);
 +
 +
 +/*!	Returns whether the controller must not be written to: it is one that is
@@ -20597,7 +20641,7 @@ index 9a4a30dfae..f25a018c71 100644
  
  
  /*!	Sets the controller features the driver uses: once at init, and again
-@@ -289,6 +325,9 @@ nvme_disk_init_device(void* _info, void** _cookie)
+@@ -289,6 +326,9 @@ nvme_disk_init_device(void* _info, void** _cookie)
  		return B_ERROR;
  	}
  
@@ -20607,7 +20651,7 @@ index 9a4a30dfae..f25a018c71 100644
  	if ((info->ctrlr->quirks & NVME_QUIRK_NO_ASPM) != 0)
  		disable_link_power_saving(pci, pcidev);
  
-@@ -378,7 +417,9 @@ nvme_disk_init_device(void* _info, void** _cookie)
+@@ -378,7 +418,9 @@ nvme_disk_init_device(void* _info, void** _cookie)
  	info->apst_table = NULL;
  	info->apst_enable = false;
  
@@ -20618,7 +20662,7 @@ index 9a4a30dfae..f25a018c71 100644
  		uint32 microseconds = 16, threshold = 32;
  		info->interrupt_coalescing = ((microseconds / 100) << 8) | threshold;
  		info->interrupt_coalescing_set = true;
-@@ -465,6 +506,10 @@ nvme_disk_init_device(void* _info, void** _cookie)
+@@ -465,6 +507,10 @@ nvme_disk_init_device(void* _info, void** _cookie)
  		while ((smp_get_num_cpus() % try_qpairs) != 0)
  			try_qpairs--;
  	}
@@ -20629,22 +20673,29 @@ index 9a4a30dfae..f25a018c71 100644
  	info->qpair_count = 0;
  	for (uint32 i = 0; i < try_qpairs; i++) {
  		info->qpairs[i].qpair = nvme_ioqp_get(info->ctrlr,
-@@ -517,6 +562,10 @@ nvme_disk_init_device(void* _info, void** _cookie)
+@@ -517,6 +563,15 @@ nvme_disk_init_device(void* _info, void** _cookie)
  	// set up rounded-write lock
  	rw_lock_init(&info->rounded_write_lock, "nvme rounded writes");
  
 +	rw_lock_init(&info->power_off_lock, "nvme power off");
-+	device_manager_register_shutdown_hook("nvme_disk", nvme_disk_power_off,
-+		info);
++	status_t hookStatus = register_kernel_shutdown_hook(nvme_disk_power_off,
++		nvme_disk_power_off_failed, info);
++	if (hookStatus != B_OK) {
++		TRACE_ERROR("could not register the shutdown hook, the write cache "
++			"will not be flushed before power off: %s\n",
++			strerror(hookStatus));
++	}
 +
  	*_cookie = info;
  	return B_OK;
  }
-@@ -528,9 +577,11 @@ nvme_disk_uninit_device(void* _cookie)
+@@ -528,9 +583,13 @@ nvme_disk_uninit_device(void* _cookie)
  	CALLED();
  	nvme_disk_driver_info* info = (nvme_disk_driver_info*)_cookie;
  
-+	device_manager_unregister_shutdown_hook(info);
++	// this waits for a hook that is running
++	unregister_kernel_shutdown_hook(nvme_disk_power_off, info);
++
  	remove_io_interrupt_handler(info->info.u.h0.interrupt_line,
  		nvme_interrupt_handler, (void*)info);
  
@@ -20652,7 +20703,35 @@ index 9a4a30dfae..f25a018c71 100644
  	rw_lock_destroy(&info->rounded_write_lock);
  	mutex_destroy(&info->reset_lock);
  
-@@ -673,7 +724,9 @@ await_status(nvme_disk_driver_info* info, struct nvme_qpair* qpair,
+@@ -609,14 +668,15 @@ io_finished_callback(status_t* status, const struct nvme_cpl* cpl)
+ }
+ 
+ 
+-/*!	Resets the controller after a command did not complete in time, unless
+-	another thread has already reset it since \a resetCount was read.
++/*!	Resets the controller, for the given \a reason, unless another thread has
++	already reset it since \a resetCount was read.
+ 	Returns whether the controller was reset (or found failed) by this call.
+ 	Afterwards, every command that was queued or outstanding has been
+ 	completed with an error.
+ */
+ static bool
+-reset_hung_controller(nvme_disk_driver_info* info, int32 resetCount)
++reset_controller(nvme_disk_driver_info* info, int32 resetCount,
++	const char* reason)
+ {
+ 	MutexLocker locker(info->reset_lock);
+ 	if (atomic_get(&info->reset_count) != resetCount)
+@@ -626,7 +686,7 @@ reset_hung_controller(nvme_disk_driver_info* info, int32 resetCount)
+ 	// pending or submitted at any time during the reset sees it changed.
+ 	atomic_add(&info->reset_count, 1);
+ 
+-	TRACE_ERROR("command timed out, resetting the controller\n");
++	TRACE_ERROR("%s, resetting the controller\n", reason);
+ 	if (nvme_ctrlr_reset_hung(info->ctrlr) != 0) {
+ 		TRACE_ERROR("controller reset failed!\n");
+ 	} else {
+@@ -673,7 +733,9 @@ await_status(nvme_disk_driver_info* info, struct nvme_qpair* qpair,
  
  	ConditionVariableEntry entry;
  	int timeouts = 0;
@@ -20663,7 +20742,16 @@ index 9a4a30dfae..f25a018c71 100644
  	while (status == EINPROGRESS) {
  		info->interrupt.Add(&entry);
  
-@@ -727,7 +780,7 @@ await_status(nvme_disk_driver_info* info, struct nvme_qpair* qpair,
+@@ -715,7 +777,7 @@ await_status(nvme_disk_driver_info* info, struct nvme_qpair* qpair,
+ 
+ 		// The controller has not completed the command in time; it has
+ 		// probably stopped processing commands altogether.
+-		if (reset_hung_controller(info, resetCount)) {
++		if (reset_controller(info, resetCount, "command timed out")) {
+ 			// The reset completed all commands it knew about. If this one
+ 			// is still pending, no queue holds it anymore.
+ 			if (status == EINPROGRESS)
+@@ -727,7 +789,7 @@ await_status(nvme_disk_driver_info* info, struct nvme_qpair* qpair,
  		// submitted (it would have completed otherwise): give the command
  		// the full time on the reset controller.
  		resetCount = atomic_get(&info->reset_count);
@@ -20672,7 +20760,7 @@ index 9a4a30dfae..f25a018c71 100644
  	}
  }
  
-@@ -785,6 +838,19 @@ ior_next_sge(nvme_io_request* request, uint64_t* address, uint32_t* length)
+@@ -785,6 +847,19 @@ ior_next_sge(nvme_io_request* request, uint64_t* address, uint32_t* length)
  static status_t
  do_nvme_io_request(nvme_disk_driver_info* info, nvme_io_request* request)
  {
@@ -20692,7 +20780,7 @@ index 9a4a30dfae..f25a018c71 100644
  	for (int attempt = 0; ; attempt++) {
  		int32 resetCount = atomic_get(&info->reset_count);
  		request->status = EINPROGRESS;
-@@ -922,6 +988,11 @@ do_io(nvme_disk_handle* handle, io_request* request)
+@@ -922,6 +997,11 @@ do_io(nvme_disk_handle* handle, io_request* request)
  {
  	CALLED();
  
@@ -20704,7 +20792,7 @@ index 9a4a30dfae..f25a018c71 100644
  	const off_t ns_end = (handle->info->capacity * handle->info->block_size);
  	if ((request->Offset() + (off_t)request->Length()) > ns_end) {
  		request->SetStatusAndNotify(ERANGE);
-@@ -1155,6 +1226,9 @@ nvme_disk_write(void* cookie, off_t pos, const void* buffer, size_t* length)
+@@ -1155,6 +1235,9 @@ nvme_disk_write(void* cookie, off_t pos, const void* buffer, size_t* length)
  	CALLED();
  	nvme_disk_handle* handle = (nvme_disk_handle*)cookie;
  
@@ -20714,7 +20802,7 @@ index 9a4a30dfae..f25a018c71 100644
  	const off_t ns_end = (handle->info->capacity * handle->info->block_size);
  	if (pos >= ns_end)
  		return B_BAD_VALUE;
-@@ -1177,6 +1251,11 @@ nvme_disk_flush(nvme_disk_driver_info* info)
+@@ -1177,6 +1260,11 @@ nvme_disk_flush(nvme_disk_driver_info* info)
  {
  	CALLED();
  
@@ -20726,7 +20814,7 @@ index 9a4a30dfae..f25a018c71 100644
  	for (int attempt = 0; ; attempt++) {
  		int32 resetCount = atomic_get(&info->reset_count);
  		status_t status = EINPROGRESS;
-@@ -1198,12 +1277,35 @@ nvme_disk_flush(nvme_disk_driver_info* info)
+@@ -1198,12 +1286,51 @@ nvme_disk_flush(nvme_disk_driver_info* info)
  }
  
  
@@ -20735,18 +20823,34 @@ index 9a4a30dfae..f25a018c71 100644
 +	last sync would be lost otherwise.
 +*/
 +static void
-+nvme_disk_power_off(void* _info)
++nvme_disk_power_off(bool reboot, void* _info)
 +{
 +	nvme_disk_driver_info* info = (nvme_disk_driver_info*)_info;
 +
 +	// Wait for the outstanding commands, which await_status() does not let take
-+	// for ever. The lock is never released, so that whatever needs the device
-+	// from now on waits for the power to go off.
++	// for ever. The lock is kept, so that whatever needs the device from now on
++	// waits for the power to go off. The flush below may still lock it for
++	// reading, as this thread is the writer.
 +	rw_lock_write_lock(&info->power_off_lock);
 +
 +	status_t status = nvme_disk_flush(info);
 +	nvme_ctrlr_prepare_power_off(info->ctrlr);
 +	TRACE_ALWAYS("ready for power off: %s\n", strerror(status));
++}
++
++
++/*!	Called by the same thread when the system could not be switched off or
++	restarted after all: a controller that was shut down processes commands
++	again only after a reset.
++*/
++static void
++nvme_disk_power_off_failed(bool reboot, void* _info)
++{
++	nvme_disk_driver_info* info = (nvme_disk_driver_info*)_info;
++
++	reset_controller(info, atomic_get(&info->reset_count),
++		"the power did not go off");
++	rw_lock_write_unlock(&info->power_off_lock);
 +}
 +
 +
@@ -20762,7 +20866,7 @@ index 9a4a30dfae..f25a018c71 100644
  	const off_t deviceSize = info->capacity * info->block_size; // in bytes
  	if (deviceSize < 0)
  		return B_BAD_VALUE;
-@@ -1254,6 +1356,8 @@ nvme_disk_trim(nvme_disk_driver_info* info, fs_trim_data* trimData)
+@@ -1254,6 +1381,8 @@ nvme_disk_trim(nvme_disk_driver_info* info, fs_trim_data* trimData)
  		trimmingSize += length;
  	}
  
@@ -20771,7 +20875,7 @@ index 9a4a30dfae..f25a018c71 100644
  	int32 resetCount = atomic_get(&info->reset_count);
  	status_t status = EINPROGRESS;
  	qpair_info* qpair = get_qpair(info);
-@@ -1369,8 +1473,15 @@ nvme_disk_supports_device(device_node *parent)
+@@ -1369,8 +1498,18 @@ nvme_disk_supports_device(device_node *parent)
  	if (strcmp(bus, "pci") != 0 || baseClass != PCI_mass_storage)
  		return 0.0f;
  
@@ -20780,11 +20884,14 @@ index 9a4a30dfae..f25a018c71 100644
 +	if (subClass != PCI_nvm) {
 +		// Apple's own controllers are NVMe ones, but don't say so.
 +		uint16 vendorID, deviceID;
-+		if (sDeviceManager->get_attr_uint16(parent, B_DEVICE_VENDOR_ID, &vendorID, false) != B_OK
-+			|| sDeviceManager->get_attr_uint16(parent, B_DEVICE_ID, &deviceID, false) != B_OK
-+			|| vendorID != 0x106b || (deviceID != 0x2001 && deviceID != 0x2003)) {
++		if (sDeviceManager->get_attr_uint16(parent, B_DEVICE_VENDOR_ID,
++				&vendorID, false) != B_OK
++			|| sDeviceManager->get_attr_uint16(parent, B_DEVICE_ID,
++				&deviceID, false) != B_OK) {
 +			return 0.0f;
 +		}
++		if (vendorID != 0x106b || (deviceID != 0x2001 && deviceID != 0x2003))
++			return 0.0f;
 +	}
  
  	TRACE("NVMe device found!\n");
@@ -31263,7 +31370,7 @@ index c69ccd61dd..e50a1362ca 100644
  status_t send_l2cap_command(HciConnection* conn, uint8 code, uint8 ident, net_buffer* command);
  
 diff --git a/src/apps/haikudepot/server/LocalRepositoryUpdateProcess.cpp b/src/apps/haikudepot/server/LocalRepositoryUpdateProcess.cpp
-index cd368584ef..ee630dace4 100644
+index cd368584ef..1d6fbf430d 100644
 --- a/src/apps/haikudepot/server/LocalRepositoryUpdateProcess.cpp
 +++ b/src/apps/haikudepot/server/LocalRepositoryUpdateProcess.cpp
 @@ -16,12 +16,12 @@
@@ -31284,9 +31391,10 @@ index cd368584ef..ee630dace4 100644
  using namespace BPackageKit::BManager::BPrivate;
  
  
-+/*!	This file exists once every repository has been refreshed successfully. The
-+	caches that are part of an installation image only cover the packages of
-+	that image, so that until then, the existing caches are not good enough.
++/*!	This file has the names of the repositories that were refreshed successfully
++	at least once, one in each line. The caches that are part of an installation
++	image only cover the packages of that image, so that until then, the existing
++	cache of a repository is not good enough.
 +*/
 +static const char* const kRefreshedFileName = "repositories-refreshed.txt";
 +
@@ -31298,7 +31406,6 @@ index cd368584ef..ee630dace4 100644
  	fModel(model),
 -	fForce(force)
 +	fForce(force),
-+	fHaveAllBeenRefreshed(false),
 +	fFailureCount(0)
  {
  }
@@ -31307,13 +31414,13 @@ index cd368584ef..ee630dace4 100644
  	BStringList repoNames;
  	HDINFO("[%s] will update local repositories' caches", Name());
  
-+	fHaveAllBeenRefreshed = _HaveAllBeenRefreshed();
++	_LoadRefreshedNames();
 +	fFailureCount = 0;
 +
  	status_t result = roster.GetRepositoryNames(repoNames);
  
  	if (result == B_OK) {
-@@ -89,8 +101,16 @@ LocalRepositoryUpdateProcess::RunInternal()
+@@ -89,8 +101,8 @@ LocalRepositoryUpdateProcess::RunInternal()
  	}
  
  	if (result == B_OK) {
@@ -31321,31 +31428,25 @@ index cd368584ef..ee630dace4 100644
 -			Name(), repoNames.CountStrings());
 +		HDINFO("[%s] did process %" B_PRIi32 " local repositories' caches; %" B_PRIi32 " failed",
 +			Name(), repoNames.CountStrings(), fFailureCount);
-+
-+		// Without the file, all of the repositories were tried. If any could
-+		// not be refreshed, for example because there is no network yet, then
-+		// they are tried again when the application is next started.
-+		if (!fHaveAllBeenRefreshed && fFailureCount == 0 && !WasStopped()
-+			&& !repoNames.IsEmpty()) {
-+			_StoreAllBeenRefreshed();
-+		}
  	}
  
  	return result;
-@@ -114,9 +134,9 @@ LocalRepositoryUpdateProcess::_ShouldRunForRepositoryName(
+@@ -114,9 +126,11 @@ LocalRepositoryUpdateProcess::_ShouldRunForRepositoryName(
  		return true;
  	}
  
 -	if (static_cast<App*>(be_app)->IsFirstRun()) {
 -		HDINFO("[%s] am updating cache for repo [%s] as this is the first"
 -			" time that the application has run", Name(), repoName.String());
-+	if (!fHaveAllBeenRefreshed) {
-+		HDINFO("[%s] am updating cache for repo [%s] as the repositories have not all been"
-+			" refreshed yet", Name(), repoName.String());
++	// If it could not be refreshed, for example because there was no network yet,
++	// it is tried again each time the application is started.
++	if (!fRefreshedNames.HasString(repoName)) {
++		HDINFO("[%s] am updating cache for repo [%s] as it has not been refreshed yet",
++			Name(), repoName.String());
  		return true;
  	}
  
-@@ -141,12 +161,20 @@ LocalRepositoryUpdateProcess::_RunForRepositoryName(const BString& repoName,
+@@ -141,12 +155,21 @@ LocalRepositoryUpdateProcess::_RunForRepositoryName(const BString& repoName,
  		if (_ShouldRunForRepositoryName(repoName, roster, cache)) {
  			try {
  				BRefreshRepositoryRequest refreshRequest(context, repoConfig);
@@ -31355,6 +31456,7 @@ index cd368584ef..ee630dace4 100644
 +				status_t refreshResult = refreshRequest.Process();
 +				if (refreshResult == B_OK) {
 +					HDINFO("[%s] did update local repo [%s] cache", Name(), repoName.String());
++					_StoreRefreshedName(repoName);
 +				} else {
 +					// carry on with the cache that is there already
 +					HDERROR("[%s] failed to update local repo [%s] cache: %s", Name(),
@@ -31369,30 +31471,43 @@ index cd368584ef..ee630dace4 100644
  				_NotifyError(ex.Message());
  			}
  		}
-@@ -158,6 +186,30 @@ LocalRepositoryUpdateProcess::_RunForRepositoryName(const BString& repoName,
+@@ -158,6 +181,43 @@ LocalRepositoryUpdateProcess::_RunForRepositoryName(const BString& repoName,
  }
  
  
-+/*static*/ bool
-+LocalRepositoryUpdateProcess::_HaveAllBeenRefreshed()
++void
++LocalRepositoryUpdateProcess::_LoadRefreshedNames()
 +{
++	fRefreshedNames.MakeEmpty();
++
 +	BPath path;
 +	bool exists = false;
 +	if (StorageUtils::LocalWorkingFilesPath(kRefreshedFileName, path, false) != B_OK
-+		|| StorageUtils::ExistsObject(path, &exists, NULL, NULL) != B_OK) {
-+		return false;
++		|| StorageUtils::ExistsObject(path, &exists, NULL, NULL) != B_OK || !exists) {
++		return;
 +	}
-+	return exists;
++
++	BString names;
++	if (StorageUtils::AppendToString(path, names) == B_OK)
++		names.Split("\n", true, fRefreshedNames);
 +}
 +
 +
-+/*static*/ void
-+LocalRepositoryUpdateProcess::_StoreAllBeenRefreshed()
++void
++LocalRepositoryUpdateProcess::_StoreRefreshedName(const BString& repoName)
 +{
++	if (fRefreshedNames.HasString(repoName))
++		return;
++
++	fRefreshedNames.Add(repoName);
++
++	BString line(repoName);
++	line << "\n";
++
 +	BPath path;
 +	if (StorageUtils::LocalWorkingFilesPath(kRefreshedFileName, path, false) != B_OK
-+		|| StorageUtils::AppendToFile("refreshed", path) != B_OK) {
-+		HDERROR("unable to store that the repositories have been refreshed");
++		|| StorageUtils::AppendToFile(line, path) != B_OK) {
++		HDERROR("unable to store that the repo [%s] has been refreshed", repoName.String());
 +	}
 +}
 +
@@ -31401,24 +31516,32 @@ index cd368584ef..ee630dace4 100644
  LocalRepositoryUpdateProcess::_NotifyError(const BString& error) const
  {
 diff --git a/src/apps/haikudepot/server/LocalRepositoryUpdateProcess.h b/src/apps/haikudepot/server/LocalRepositoryUpdateProcess.h
-index c898a5f984..201d6bed55 100644
+index c898a5f984..caea70ad29 100644
 --- a/src/apps/haikudepot/server/LocalRepositoryUpdateProcess.h
 +++ b/src/apps/haikudepot/server/LocalRepositoryUpdateProcess.h
-@@ -50,6 +50,9 @@ private:
+@@ -11,6 +11,7 @@
+ #include "AbstractProcess.h"
+ 
+ #include <String.h>
++#include <StringList.h>
+ 
+ #include <package/Context.h>
+ #include <package/PackageRoster.h>
+@@ -50,6 +51,9 @@ private:
  									BPackageKit::BPackageRoster& roster,
  									BPackageKit::BRepositoryCache* cache);
  
-+	static	bool				_HaveAllBeenRefreshed();
-+	static	void				_StoreAllBeenRefreshed();
++			void				_LoadRefreshedNames();
++			void				_StoreRefreshedName(const BString& repoName);
 +
  			void				_NotifyError(const BString& error) const;
  			void				_NotifyError(const BString& error,
  									const BString& details) const;
-@@ -57,6 +60,8 @@ private:
+@@ -57,6 +61,8 @@ private:
  private:
  			Model*				fModel;
  			bool				fForce;
-+			bool				fHaveAllBeenRefreshed;
++			BStringList			fRefreshedNames;
 +			int32				fFailureCount;
  };
  
@@ -49417,29 +49540,85 @@ index 0000000000..0677fea93f
 +
 +/* Stand-in for the kernel header, for LEAes.c: aes.c only needs memcpy(). */
 +#include <string.h>
+diff --git a/src/servers/input/AddOnManager.cpp b/src/servers/input/AddOnManager.cpp
+index 0455ea5f5c..27be9896b5 100644
+--- a/src/servers/input/AddOnManager.cpp
++++ b/src/servers/input/AddOnManager.cpp
+@@ -904,6 +904,11 @@ AddOnManager::_HandleMethodReplicant(BMessage* message, BMessage* reply)
+ {
+ 	CALLED();
+ 
++	if (message->GetBool("only if missing", false)
++		&& gInputServer->MethodReplicant() != NULL) {
++		return B_OK;
++	}
++
+ 	if (InputServer::gInputMethodList.CountItems() == 0) {
+ 		_UnloadReplicant();
+ 		return B_OK;
+diff --git a/src/servers/input/InputServer.cpp b/src/servers/input/InputServer.cpp
+index bb961c9558..36285a6206 100644
+--- a/src/servers/input/InputServer.cpp
++++ b/src/servers/input/InputServer.cpp
+@@ -15,6 +15,7 @@
+ #include <syscalls.h>
+ 
+ #include <AppServerLink.h>
++#include <DeskbarPrivate.h>
+ #include <MessagePrivate.h>
+ #include <ObjectListPrivate.h>
+ #include <PrivateScreen.h>
+@@ -28,6 +29,7 @@
+ #include <FindDirectory.h>
+ #include <Locker.h>
+ #include <Message.h>
++#include <MessageRunner.h>
+ #include <OS.h>
+ #include <Path.h>
+ #include <Resources.h>
+@@ -639,8 +641,17 @@ InputServer::MessageReceived(BMessage* message)
+ 
+ 		case B_SOME_APP_LAUNCHED:
+ 		{
+-			// The message contains a be:signature with the app signature
+-			// TODO: what's this for?
++			// The input method icon could not be added if the Deskbar was not
++			// running yet, as on the first start of a live system. Try again
++			// now, giving the Deskbar some time to restore its own items.
++			const char* signature;
++			if (fAddOnManager != NULL && fReplicantMessenger == NULL
++				&& message->FindString("be:signature", &signature) == B_OK
++				&& strcasecmp(signature, kDeskbarSignature) == 0) {
++				BMessage add(IS_METHOD_REGISTER);
++				add.AddBool("only if missing", true);
++				BMessageRunner::StartSending(fAddOnManager, &add, 1000000, 1);
++			}
+ 			return;
+ 		}
+ 
 diff --git a/src/servers/media/DefaultManager.cpp b/src/servers/media/DefaultManager.cpp
-index fc2701b405..c804b47b87 100644
+index fc2701b405..3614c30f45 100644
 --- a/src/servers/media/DefaultManager.cpp
 +++ b/src/servers/media/DefaultManager.cpp
-@@ -35,6 +35,9 @@
+@@ -35,6 +35,10 @@
  #define MAX_NODE_INFOS 64
  #define MAX_INPUT_INFOS 10
  
-+// The hda driver names a device with only HDMI or DisplayPort outputs like this.
++// The hda driver names a device with only HDMI or DisplayPort outputs like this,
++// see get_description() in its hda_multi_audio.cpp.
 +static const char* const kDigitalOnlyName = "HD Audio (digital)";
 +
  const uint32 kMsgHeader = 'sepx';
  const uint32 kMsgTypeVideoIn = 0xffffffef;
  const uint32 kMsgTypeVideoOut = 0xffffffee;
-@@ -552,6 +555,14 @@ DefaultManager::_RescanThread()
+@@ -552,6 +556,13 @@ DefaultManager::_RescanThread()
  }
  
  
 +static bool
 +_IsDigitalOnly(const char* name)
 +{
-+	// a second device of that kind has " #2" appended
-+	return strncmp(name, kDigitalOnlyName, strlen(kDigitalOnlyName)) == 0;
++	return strcmp(name, kDigitalOnlyName) == 0;
 +}
 +
 +
@@ -49516,6 +49695,32 @@ index 855940eb47..c00814f3e1 100644
  }
  
  
+diff --git a/src/system/boot/platform/atari_m68k/devices.cpp b/src/system/boot/platform/atari_m68k/devices.cpp
+index bbd4320e89..12a019aade 100644
+--- a/src/system/boot/platform/atari_m68k/devices.cpp
++++ b/src/system/boot/platform/atari_m68k/devices.cpp
+@@ -122,7 +122,7 @@ class BlockHandle : public Handle {
+ 
+ 		virtual off_t Size() const { return fSize; };
+ 
+-		uint32 BlockSize() const { return fBlockSize; }
++		virtual uint32 BlockSize() const { return fBlockSize; }
+ 
+ 		bool HasParameters() const { return fHasParameters; }
+ 		const drive_parameters &Parameters() const { return fParameters; }
+diff --git a/src/system/boot/platform/bios_ia32/devices.cpp b/src/system/boot/platform/bios_ia32/devices.cpp
+index dea52fe6e3..54909ac588 100644
+--- a/src/system/boot/platform/bios_ia32/devices.cpp
++++ b/src/system/boot/platform/bios_ia32/devices.cpp
+@@ -139,7 +139,7 @@ class BIOSDrive : public Node {
+ 
+ 		virtual off_t Size() const;
+ 
+-		uint32 BlockSize() const { return fBlockSize; }
++		virtual uint32 BlockSize() const { return fBlockSize; }
+ 
+ 		status_t FillIdentifier();
+ 
 diff --git a/src/system/boot/platform/efi/devices.cpp b/src/system/boot/platform/efi/devices.cpp
 index 11ea72e79b..2c4d615e75 100644
 --- a/src/system/boot/platform/efi/devices.cpp
@@ -49529,8 +49734,21 @@ index 11ea72e79b..2c4d615e75 100644
  	private:
  		efi_block_io_protocol*		fBlockIo;
  };
+diff --git a/src/system/boot/platform/riscv/devices.cpp b/src/system/boot/platform/riscv/devices.cpp
+index 4abc8a8855..57ed32db8d 100644
+--- a/src/system/boot/platform/riscv/devices.cpp
++++ b/src/system/boot/platform/riscv/devices.cpp
+@@ -46,7 +46,7 @@ class VirtioBlockDevice : public Node
+ 				)*kVirtioBlockSectorSize;
+ 		}
+ 
+-		uint32 BlockSize() const { return kVirtioBlockSectorSize; }
++		virtual uint32 BlockSize() const { return kVirtioBlockSectorSize; }
+ 		bool ReadOnly() const { return false; }
+ 	private:
+ 		ObjectDeleter<VirtioDevice> fBlockIo;
 diff --git a/src/system/kernel/device_manager/device_manager.cpp b/src/system/kernel/device_manager/device_manager.cpp
-index 5db6ccd567..ea73a5d72b 100644
+index 5db6ccd567..88d899d8f7 100644
 --- a/src/system/kernel/device_manager/device_manager.cpp
 +++ b/src/system/kernel/device_manager/device_manager.cpp
 @@ -1696,6 +1696,11 @@ device_node::_GetNextDriverPath(void*& cookie, KPath& _path)
@@ -49557,104 +49775,199 @@ index 5db6ccd567..ea73a5d72b 100644
  					default:
  						_AddPath(*stack, "busses");
  						break;
-@@ -2638,6 +2648,77 @@ device_manager_unregister_sleep_device(void* cookie)
- }
+diff --git a/src/system/kernel/shutdown.cpp b/src/system/kernel/shutdown.cpp
+index bc81e1dfb8..87234152b2 100644
+--- a/src/system/kernel/shutdown.cpp
++++ b/src/system/kernel/shutdown.cpp
+@@ -6,18 +6,166 @@
  
  
-+//	#pragma mark - shutdown
+ #include <kernel.h>
++#include <smp.h>
+ #include <syscalls.h>
+ #include <team.h>
++#include <util/AutoLock.h>
 +
 +
-+namespace {
++#define MAX_SHUTDOWN_HOOKS	16
 +
-+struct shutdown_hook : DoublyLinkedListLinkImpl<shutdown_hook> {
-+	const char*	name;
-+	void		(*hook)(void* cookie);
-+	void*		cookie;
++struct shutdown_hook_entry {
++	kernel_shutdown_hook		hook;
++	kernel_shutdown_abort_hook	abort_hook;
++	void*						cookie;
 +};
 +
-+typedef DoublyLinkedList<shutdown_hook> ShutdownHookList;
-+
-+} // unnamed namespace
-+
-+
-+static ShutdownHookList sShutdownHooks;
-+static mutex sShutdownHooksLock = MUTEX_INITIALIZER("shutdown hooks");
++static spinlock sShutdownHooksLock = B_SPINLOCK_INITIALIZER;
++static shutdown_hook_entry sShutdownHooks[MAX_SHUTDOWN_HOOKS];
++static int32 sShutdownHookCount = 0;
++static int32 sShutdownInProgress = 0;
++static int32 sShutdownHooksRunning = 0;
++static int32 sShutdownHooksRan = 0;
 +
 +
 +status_t
-+device_manager_register_shutdown_hook(const char* name,
-+	void (*hook)(void* cookie), void* cookie)
++register_kernel_shutdown_hook(kernel_shutdown_hook hook,
++	kernel_shutdown_abort_hook abortHook, void* cookie)
 +{
-+	shutdown_hook* entry = new(std::nothrow) shutdown_hook;
-+	if (entry == NULL)
++	if (hook == NULL)
++		return B_BAD_VALUE;
++
++	InterruptsSpinLocker locker(sShutdownHooksLock);
++	if (gKernelShutdown || atomic_get(&sShutdownHooksRunning) != 0
++		|| atomic_get(&sShutdownHooksRan) != 0) {
++		return B_BUSY;
++	}
++	for (int32 i = 0; i < sShutdownHookCount; i++) {
++		if (sShutdownHooks[i].hook == hook
++			&& sShutdownHooks[i].cookie == cookie) {
++			sShutdownHooks[i].abort_hook = abortHook;
++			return B_OK;
++		}
++	}
++	if (sShutdownHookCount >= MAX_SHUTDOWN_HOOKS)
 +		return B_NO_MEMORY;
 +
-+	entry->name = name;
-+	entry->hook = hook;
-+	entry->cookie = cookie;
-+
-+	MutexLocker _(sShutdownHooksLock);
-+	sShutdownHooks.Add(entry, false);
++	sShutdownHooks[sShutdownHookCount].hook = hook;
++	sShutdownHooks[sShutdownHookCount].abort_hook = abortHook;
++	sShutdownHooks[sShutdownHookCount].cookie = cookie;
++	sShutdownHookCount++;
 +	return B_OK;
 +}
 +
 +
-+void
-+device_manager_unregister_shutdown_hook(void* cookie)
++/*!	Unregisters a previously registered shutdown hook and waits for any
++	in-flight run_shutdown_hooks() or abort_shutdown_hooks() invocation to
++	finish. Must not be called from within a shutdown hook or with interrupts
++	disabled (uses snooze()).
++*/
++status_t
++unregister_kernel_shutdown_hook(kernel_shutdown_hook hook, void* cookie)
 +{
-+	MutexLocker _(sShutdownHooksLock);
++	if (hook == NULL)
++		return B_BAD_VALUE;
 +
-+	ShutdownHookList::Iterator iterator = sShutdownHooks.GetIterator();
-+	while (shutdown_hook* entry = iterator.Next()) {
-+		if (entry->cookie == cookie) {
-+			iterator.Remove();
-+			delete entry;
-+			return;
++	status_t status = B_ENTRY_NOT_FOUND;
++	{
++		InterruptsSpinLocker locker(sShutdownHooksLock);
++		for (int32 i = 0; i < sShutdownHookCount; i++) {
++			if (sShutdownHooks[i].hook == hook
++				&& sShutdownHooks[i].cookie == cookie) {
++				for (int32 j = i + 1; j < sShutdownHookCount; j++)
++					sShutdownHooks[j - 1] = sShutdownHooks[j];
++				sShutdownHookCount--;
++				status = B_OK;
++				break;
++			}
++		}
++	}
++
++	// Ensure any in-flight shutdown or abort hook invocation finishes before
++	// the caller unloads its driver image.
++	while (atomic_get(&sShutdownHooksRunning) != 0)
++		snooze(1000);
++
++	return status;
++}
++
++
++static void
++_execute_shutdown_hooks(bool reboot, bool abort)
++{
++	shutdown_hook_entry hooks[MAX_SHUTDOWN_HOOKS];
++	int32 count = 0;
++
++	{
++		InterruptsSpinLocker locker(sShutdownHooksLock);
++		atomic_set(&sShutdownHooksRunning, 1);
++		count = sShutdownHookCount;
++		for (int32 i = 0; i < count; i++)
++			hooks[i] = sShutdownHooks[i];
++	}
++
++	if (!abort) {
++		for (int32 i = count - 1; i >= 0; i--) {
++			if (hooks[i].hook != NULL)
++				hooks[i].hook(reboot, hooks[i].cookie);
++		}
++	} else {
++		for (int32 i = 0; i < count; i++) {
++			if (hooks[i].abort_hook != NULL)
++				hooks[i].abort_hook(reboot, hooks[i].cookie);
++		}
++	}
++
++	{
++		InterruptsSpinLocker locker(sShutdownHooksLock);
++		atomic_set(&sShutdownHooksRunning, 0);
++		if (abort) {
++			atomic_set(&sShutdownHooksRan, 0);
++			gKernelShutdown = false;
++			memory_write_barrier();
 +		}
 +	}
 +}
 +
 +
-+/*!	Tells the devices that the power is about to go off, or the system to
-+	restart. Called once the file systems have been synced.
-+*/
-+void
-+device_manager_shutdown()
++static void
++run_shutdown_hooks(bool reboot)
 +{
-+	MutexLocker _(sShutdownHooksLock);
++	if (atomic_test_and_set(&sShutdownHooksRan, 1, 0) != 0)
++		return;
 +
-+	// A hook is called only once, should the shutdown be tried again.
-+	while (shutdown_hook* entry = sShutdownHooks.RemoveHead()) {
-+		dprintf("device_manager: shut down %s\n", entry->name);
-+		entry->hook(entry->cookie);
-+		delete entry;
-+	}
++	_execute_shutdown_hooks(reboot, false);
 +}
 +
 +
- //	#pragma mark - private kernel API
++static void
++abort_shutdown_hooks(bool reboot)
++{
++	if (atomic_get(&sShutdownHooksRan) == 0)
++		return;
++
++	_execute_shutdown_hooks(reboot, true);
++}
  
  
-diff --git a/src/system/kernel/shutdown.cpp b/src/system/kernel/shutdown.cpp
-index bc81e1dfb8..b44716ed20 100644
---- a/src/system/kernel/shutdown.cpp
-+++ b/src/system/kernel/shutdown.cpp
-@@ -5,6 +5,7 @@
-  */
- 
- 
-+#include <kdevice_manager.h>
- #include <kernel.h>
- #include <syscalls.h>
- #include <team.h>
-@@ -30,6 +31,7 @@ system_shutdown(bool reboot)
- 	}
+ status_t
+ system_shutdown(bool reboot)
+ {
++	if (atomic_test_and_set(&sShutdownInProgress, 1, 0) != 0)
++		return B_BUSY;
++
+ 	int32 cookie = 0;
+ 	team_info info;
+-	
+-	gKernelShutdown = true;
+-	
++
++	{
++		InterruptsSpinLocker locker(sShutdownHooksLock);
++		gKernelShutdown = true;
++		memory_write_barrier();
++	}
++
+ 	// Now shutdown all system services!
+ 	// TODO: Once we are sure we can shutdown the system on all hardware
+ 	// checking reboot may not be necessary anymore.
+@@ -31,7 +179,17 @@ system_shutdown(bool reboot)
  	
  	sync();
-+	device_manager_shutdown();
  
- 	return arch_cpu_shutdown(reboot);
+-	return arch_cpu_shutdown(reboot);
++	// Give kernel drivers a chance to quiesce hardware DMA and device state
++	// before ACPI/firmware reset or power-off.
++	run_shutdown_hooks(reboot);
++
++	status_t status = arch_cpu_shutdown(reboot);
++	// If firmware shutdown returns (e.g. ACPI power-off unsupported), notify
++	// hooks in reverse (FIFO) order to resume devices and re-arm the hook and
++	// shutdown guards so registrar's fallback _kern_shutdown(true) succeeds.
++	abort_shutdown_hooks(reboot);
++	atomic_set(&sShutdownInProgress, 0);
++	return status;
  }
+ 
+ 
 diff --git a/src/tests/servers/bluetooth/le_pairing_test/le_sc_crypto_test.cpp b/src/tests/servers/bluetooth/le_pairing_test/le_sc_crypto_test.cpp
 new file mode 100644
 index 0000000000..147a32beba
